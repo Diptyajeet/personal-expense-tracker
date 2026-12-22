@@ -1,0 +1,7 @@
+data/
+.venv/
+node_modules/
+__pycache__/
+expenses-*.csv
+.env
+.vscode/
