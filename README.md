@@ -1,6 +1,12 @@
 # Personal Expense Tracker with Budget Advisor
 
 [![Tests](https://github.com/Diptyajeet/personal-expense-tracker/actions/workflows/tests.yml/badge.svg)](https://github.com/Diptyajeet/personal-expense-tracker/actions/workflows/tests.yml)
+[![Live demo](https://img.shields.io/badge/demo-live-brightgreen)](https://personal-expense-tracker-mkau.onrender.com)
+
+**[Open the live demo](https://personal-expense-tracker-mkau.onrender.com)**
+
+It runs on sample data, and each visitor gets a private copy to try things on. It sleeps when nobody is
+using it, so the first visit can take about a minute to load.
 
 A full-stack app for recording income and expenses, setting budgets and getting warned before you
 overspend. It has a web app and a console app that share one database, so a change made in one shows
@@ -174,6 +180,8 @@ npm run build    # updates frontend/dist
 ```
 
 ## Deployment
+
+The [live demo](https://personal-expense-tracker-mkau.onrender.com) runs on Render.
 
 `python server.py --public` runs the app as an online demo. It never opens your own data file. Each
 visitor gets a separate copy of the sample data, chosen by a random cookie and limited to 2 MB, and the
