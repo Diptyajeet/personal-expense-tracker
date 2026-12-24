@@ -188,8 +188,9 @@ visitor gets a separate copy of the sample data, chosen by a random cookie and l
 least recently used copies are removed. PDF import is turned off so nobody uploads a real bank statement.
 
 [`render.yaml`](render.yaml) holds the settings for [Render](https://render.com)'s free plan. To host your
-own copy, fork this repository, then in Render choose **New > Blueprint** and select the fork. Later
-pushes to `main` are deployed automatically.
+own copy, fork this repository, then in Render choose **New > Blueprint** and select the fork. To update it after a
+push, choose **Manual Deploy > Deploy latest commit**, or connect Render to your GitHub account so it can
+deploy pushes by itself.
 
 ## Limitations
 
