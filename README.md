@@ -3,36 +3,40 @@
 [![Tests](https://github.com/Diptyajeet/personal-expense-tracker/actions/workflows/tests.yml/badge.svg)](https://github.com/Diptyajeet/personal-expense-tracker/actions/workflows/tests.yml)
 [![Live demo](https://img.shields.io/badge/demo-live-brightgreen)](https://personal-expense-tracker-mkau.onrender.com)
 
-**[Open the live demo](https://personal-expense-tracker-mkau.onrender.com)**
-
-It runs on sample data, and each visitor gets a private copy to try things on. It sleeps when nobody is
-using it, so the first visit can take about a minute to load.
-
 A full-stack app for recording income and expenses, setting budgets and getting warned before you
-overspend. It has a web app and a console app that share one database, so a change made in one shows
-up in the other.
+overspend. It has a web app and a console app that share one database.
+
+### [Open the live demo](https://personal-expense-tracker-mkau.onrender.com)
+
+No sign-up needed. The demo uses sample data, and each visitor gets a private copy to try things on. It
+sleeps when nobody is using it, so the first visit can take about a minute to load.
 
 ![Overview page showing the amount left to spend and a chart of this month's spending](docs/screenshots/overview.png)
 
 ## Features
 
-- **Quick add:** type `250 lunch yesterday` or `salary 45k 1 dec`. The app reads the amount, date and
-  category, and learns categories from your past entries.
+**Record**
+
+- **Quick add:** type `250 lunch yesterday` or `salary 45k 1 dec`, and the app reads the amount, date and category.
+- **Statement import:** upload an SBI statement PDF, including a password-protected one, or a CSV. PDF rows
+  are checked against the bank's running balance, and entries already saved are skipped.
+- **Category rules:** choose a category for a name once, and it applies to old and new entries.
+- **Refunds and transfers:** refunds reduce spending, and moving your own money counts as neither income nor spending.
+- **Recurring payments:** rent, salary and subscriptions are recorded on their dates.
+
+**Plan**
+
 - **Budget Advisor:** spending alerts, a month-end forecast and a safe daily amount.
 - **Budgets:** an overall limit and one for each category, with suggestions from the last three months.
-- **Recurring payments:** rent, salary and subscriptions are recorded on their dates.
-- **Savings goals:** shows how much to save each month to reach a goal on time.
-- **Bank statement import:** upload an SBI statement PDF, including a password-protected one, or a CSV.
-  Every PDF row is checked against the bank's running balance, and entries already saved are skipped.
-- **Refunds and transfers:** refunds reduce spending, and moving your own money (such as investing it)
-  counts as neither income nor spending.
-- **Category rules:** choose a category for a name once and it applies to old and new entries.
-- **Bank balance:** follows every entry and warns when it is low or may run low before your next income.
 - **Big payments:** college fees or insurance are spread over the months before they are due.
-- **Friends:** split a bill, see who owes whom and record paybacks.
+- **Savings goals:** see how much to save each month to reach a goal on time.
+- **Bank balance:** follows every entry and warns when it is low or may run low before your next income.
+
+**Review**
+
 - **Yearly reports:** calendar or financial year, by category and by payee.
-- **CSV export** of any search.
-- **Search and filters** across all months.
+- **Friends:** split a bill, see who owes whom and record paybacks.
+- **Search and filters** across all months, with CSV export of a month or of everything.
 - **Live updates:** open pages refresh when data changes, including changes from the console app.
 - **Light and dark themes**, on desktop and phone-sized screens.
 
@@ -46,25 +50,25 @@ up in the other.
 | Testing | unittest, GitHub Actions |
 | Hosting | Render |
 
-## Getting started
+## Run it on your computer
 
-You need Python 3.10 or newer. The built frontend is included, so Node.js is not required to run the app.
+You need Python 3.10 or newer. The built frontend is included, so Node.js is not required.
 
 ```bash
 git clone https://github.com/Diptyajeet/personal-expense-tracker.git
 cd personal-expense-tracker
 python -m pip install -r requirements.txt
-python server.py --demo
+python server.py
 ```
 
-Open http://localhost:8000. `--demo` loads sample data into a separate file that is reset on each start.
-Leave it out to use your own data.
+Then open the address shown in the terminal. Your data is saved in the `data` folder on your computer and
+is never uploaded.
 
-For the console app:
-
-```bash
-python cli.py
-```
+| Command | What it does |
+|---|---|
+| `python server.py` | Starts the web app with your own data |
+| `python server.py --demo` | Starts it with sample data, kept in a separate file and reset on each start |
+| `python cli.py` | Starts the console app |
 
 ## Screenshots
 
@@ -76,13 +80,13 @@ python cli.py
 |---|---|
 | ![Big payments page](docs/screenshots/plans.png) | ![Friends page](docs/screenshots/friends.png) |
 
-| Yearly report | Dark theme |
+| Yearly report | Savings goals |
 |---|---|
-| ![Yearly report page](docs/screenshots/reports.png) | ![Overview page in the dark theme](docs/screenshots/overview-dark.png) |
+| ![Yearly report page](docs/screenshots/reports.png) | ![Savings goals page](docs/screenshots/goals.png) |
 
-![Savings goals page](docs/screenshots/goals.png)
-
-<img src="docs/screenshots/phone.png" alt="Overview page on a phone-sized screen" width="260">
+| Dark theme | Phone |
+|---|---|
+| ![Overview page in the dark theme](docs/screenshots/overview-dark.png) | <img src="docs/screenshots/phone.png" alt="Overview page on a phone-sized screen" width="220"> |
 
 ## How the Budget Advisor works
 
@@ -133,6 +137,12 @@ budgets, while the income and expense totals always show what was actually paid.
 
 ## API
 
+Browse the [interactive API documentation](https://personal-expense-tracker-mkau.onrender.com/docs) on the live demo. When you run the app yourself, the
+same page is at `/docs`.
+
+<details>
+<summary>All endpoints</summary>
+
 | Method | Path | Purpose |
 |---|---|---|
 | GET | `/api/overview` | Totals, advice, charts and upcoming payments for a month |
@@ -159,7 +169,7 @@ budgets, while the income and expense totals always show what was actually paid.
 | POST | `/api/import` | Save the checked rows |
 | GET | `/api/export` | Download a CSV |
 
-Interactive documentation is at http://localhost:8000/docs while the server is running.
+</details>
 
 ## Development
 
@@ -181,23 +191,24 @@ npm run build    # updates frontend/dist
 
 ## Deployment
 
-The [live demo](https://personal-expense-tracker-mkau.onrender.com) runs on Render.
+The [live demo](https://personal-expense-tracker-mkau.onrender.com) runs on [Render](https://render.com)'s free plan, using the settings in
+[`render.yaml`](render.yaml). It starts with `python server.py --public`, which:
 
-`python server.py --public` runs the app as an online demo. It never opens your own data file. Each
-visitor gets a separate copy of the sample data, chosen by a random cookie and limited to 2 MB, and the
-least recently used copies are removed. PDF import is turned off so nobody uploads a real bank statement.
+- only uses sample data and never opens your own data file
+- gives each visitor a separate copy, limited to 2 MB, and removes the least recently used copies
+- turns off PDF import, so nobody uploads a real bank statement
 
-[`render.yaml`](render.yaml) holds the settings for [Render](https://render.com)'s free plan. To host your
-own copy, fork this repository, then in Render choose **New > Blueprint** and select the fork. To update it after a
-push, choose **Manual Deploy > Deploy latest commit**, or connect Render to your GitHub account so it can
-deploy pushes by itself.
+To host your own copy, fork this repository, then choose **New > Blueprint** in Render and select the fork.
+To publish later changes, choose **Manual Deploy > Deploy latest commit**.
 
 ## Limitations
 
-The app is made for one person on their own computer. It has no login and, outside demo mode, only
-accepts local connections, so user accounts would be needed before keeping real data online. Amounts are in Indian rupees.
-PDF import supports State Bank of India statements only; use CSV for other banks. PDF passwords are used
-once and never stored.
+- It is made for one person on their own computer. There is no login, so user accounts would be needed
+  before keeping real data online.
+- Amounts are in Indian rupees.
+- PDF import supports State Bank of India statements only. Use CSV for other banks.
+
+PDF passwords are used once and never stored.
 
 ## Author
 
