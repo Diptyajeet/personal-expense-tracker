@@ -32,7 +32,9 @@ def list_rules(store):
 
 def add_rule(store, data, today=None):
     today = today or date.today()
-    kind, amount, category, note, start = clean_transaction(data)
+    kind, amount, category, note, start, _ = clean_transaction(data)
+    if kind not in ("income", "expense"):
+        raise ValueError("Only income and expenses can repeat.")
     if data.get("frequency") not in FREQUENCIES:
         raise ValueError("Repeat must be weekly, monthly or yearly.")
     if start < (today - timedelta(days=366)).isoformat():

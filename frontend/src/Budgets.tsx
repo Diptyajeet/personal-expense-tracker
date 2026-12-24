@@ -1,8 +1,8 @@
 import { useState } from "react";
-import { api, money, monthName, rupees, useApi, useApp, type Line } from "./api";
+import { api, money, monthName, rupees, useApi, useApp, type Line, type Share } from "./api";
 import { Meter, MonthPicker } from "./ui";
 
-type Data = { overall: Line; categories: Line[]; suggested: Record<string, number>; month_progress: number | null };
+type Data = { overall: Line; categories: Line[]; suggested: Record<string, number>; month_progress: number | null; set_aside: Share[] };
 
 export function Budgets({ month, setMonth }: { month: string; setMonth: (m: string) => void }) {
   const { refresh, toast } = useApp();
@@ -24,6 +24,7 @@ export function Budgets({ month, setMonth }: { month: string; setMonth: (m: stri
       <div className="title"><h1>Budgets</h1><MonthPicker month={month} onChange={setMonth} /></div>
       <p className="muted">Changes apply from {monthName(month)} until you change them again.
         {data.month_progress !== null && " The mark on each bar is today."}</p>
+      {data.set_aside.length > 0 && <p className="muted">{data.set_aside.map((s) => `${s.category} includes ${money(s.amount_paise)} set aside for ${s.name}.`).join(" ")} <a href="#/plans">See plans</a></p>}
       {missing.length > 0 && <p className="notice"><span>{missing.length === 1 ? "1 budget is" : `${missing.length} budgets are`} not set. Fill {missing.length === 1 ? "it" : "them"} from your last three months?</span>
         <button onClick={() => save(Object.fromEntries(missing.map((l) => [l.category, rupees(data.suggested[l.category])])), "Suggested budgets saved.")}>Use suggestions</button></p>}
       <div className="budgets">{lines.map((line) => (

@@ -1,13 +1,15 @@
-"""CSV import for bank statements and for files exported from this app."""
+"""CSV import, and saving of rows from a CSV or a bank statement PDF."""
 import csv
 import io
 import re
 from collections import Counter
 from datetime import datetime
 
+from . import account, rules
 from .money import to_paise
 from .quickadd import guess_category
-from .store import CATEGORIES, clean_transaction
+from .statement import mark_saved
+from .store import CATEGORIES, FRIENDS, clean_transaction, flow_of
 
 MAX_ROWS = 5000
 HEADERS = {
@@ -18,6 +20,7 @@ HEADERS = {
     "note": ("note", "description", "narration", "details", "particulars", "remarks"),
     "type": ("type",),
     "category": ("category",),
+    "person": ("person",),
 }
 DATE_FORMATS = ("%Y-%m-%d", "%d/%m/%Y", "%d-%m-%Y", "%d/%m/%y", "%d-%m-%y", "%d %b %Y",
                 "%d-%b-%Y", "%d %B %Y")
@@ -50,14 +53,18 @@ def _read_row(store, get):
     elif kind not in CATEGORIES:
         kind = "expense" if amount.lstrip("₹ ").startswith(("-", "(")) else "income"
     amount = re.sub(r"[^\d.]", "", amount)
-    note = get("note")
-    if re.match(r"'[=+\-@]", note):  # added by our own export
-        note = note[1:]
-    note = " ".join(note.split())[:200]
+    # Our own export adds a quote before = + - and @.
+    note, person = (" ".join(re.sub(r"^'(?=[=+\-@])", "", get(name)).split())[:200]
+                    for name in ("note", "person"))
     category = get("category")
     if category not in CATEGORIES[kind]:
-        category = guess_category(store, kind, note)
-    return {"type": kind, "amount": amount, "category": category, "note": note,
+        if rule := rules.match(store, flow_of(kind), note):
+            kind, category, note = rule["type"], rule["category"], rule["rename"] or note
+        else:
+            category = guess_category(store, kind, note)
+    if category == FRIENDS:
+        person = person or note[:60]
+    return {"type": kind, "amount": amount, "category": category, "note": note, "person": person,
             "date": _date(get("date"))}
 
 
@@ -71,10 +78,6 @@ def read_csv(store, text):
         raise ValueError(f"Import at most {MAX_ROWS} rows at a time.")
     columns = _columns(rows[0][1])
 
-    # Two identical rows in a file are both kept, unless they are already saved.
-    with store.connect() as db:
-        saved = Counter(tuple(row) for row in
-                        db.execute("SELECT type, amount_paise, note, date FROM transactions"))
     result = []
     for number, row in rows[1:]:
         def get(field):
@@ -86,14 +89,35 @@ def read_csv(store, text):
         except ValueError as error:
             result.append({"row": number, "status": "error", "message": str(error)})
             continue
-        key = (item["type"], to_paise(item["amount"]), item["note"], item["date"])
-        status = "duplicate" if saved[key] else "new"
-        saved[key] -= status == "duplicate"
-        result.append({"row": number, "status": status, **item})
+        result.append({"row": number, "status": "new", **item})
+    _mark_same(store, result)
     return result
 
 
-def import_csv(store, text):
-    rows = read_csv(store, text)
+def _mark_same(store, rows):
+    """Mark rows already saved. Two identical rows in one file are both kept."""
+    with store.connect() as db:
+        saved = Counter(tuple(row) for row in
+                        db.execute("SELECT type, amount_paise, note, date FROM transactions"))
+    for row in rows:
+        if row["status"] == "error":
+            continue
+        key = (row["type"], to_paise(row["amount"]), row["note"], row["date"])
+        if saved[key] > 0:
+            row["status"] = "duplicate"
+            saved[key] -= 1
+
+
+def save_rows(store, rows, statement=None):
+    """Save the rows of a preview. They are compared again in case they were saved meanwhile."""
+    if len(rows) > MAX_ROWS:
+        raise ValueError(f"Import at most {MAX_ROWS} rows at a time.")
+    rows = [{**row, "status": "new", "person": row.get("person") or str(row.get("note") or "")[:60]}
+            for row in rows if row.get("status") != "error"]
+    for row in rows:
+        clean_transaction(row)
+    (mark_saved if statement else _mark_same)(store, rows)
     added = store.add_many([row for row in rows if row["status"] == "new"])
+    if statement:
+        account.use_statement(store, int(statement["closing"]), statement["end"])
     return {"added": added, "skipped": len(rows) - added}

@@ -1,11 +1,12 @@
 import { createContext, useContext, useEffect, useState } from "react";
 
-export type Kind = "income" | "expense";
+export type Kind = "income" | "expense" | "refund" | "transfer_out" | "transfer_in";
+export const isIn = (kind: Kind) => kind === "income" || kind === "refund" || kind === "transfer_in";
 export type Transaction = {
   id: number; type: Kind; amount_paise: number; category: string; note: string; date: string;
-  recurring_id: number | null;
+  recurring_id: number | null; person: string; split_id: number | null;
 };
-export type Draft = { type: Kind; amount: string; category: string; note: string; date: string };
+export type Draft = { type: Kind; amount: string; category: string; note: string; date: string; person?: string };
 export type Line = {
   category: string; spent: number; limit: number; remaining: number; percent: number | null;
   status: "none" | "ok" | "warning" | "over";
@@ -18,10 +19,17 @@ export type Overview = {
   recent: Transaction[]; upcoming: Upcoming[];
   advisor: {
     overall: Line; categories: Line[]; alerts: Alert[]; projected: number | null;
-    safe_daily: number | null; month_progress: number | null;
+    safe_daily: number | null; month_progress: number | null; set_aside: Share[];
   };
+  account: { balance: number; date: string; lowest: number; lowest_date: string; low: number } | null;
 };
-export type Rule = Transaction & { frequency: string; next_date: string; active: number };
+export type Share = { name: string; category: string; amount_paise: number };
+export type Plan = {
+  id: number; name: string; category: string; every_months: number; amount_paise: number; due_date: string;
+  start_month: string; paid: boolean; monthly: number; overdue: boolean; set_aside: number; matches: Transaction[];
+};
+export type CategoryRule = { id: number; text: string; flow: "in" | "out"; type: Kind; category: string; rename: string };
+export type Recurring = Transaction & { frequency: string; next_date: string; active: number };
 export type Goal = {
   id: number; name: string; target_paise: number; target_date: string | null; saved: number;
   remaining: number; percent: number; monthly_needed: number | null; overdue: boolean;
@@ -37,7 +45,7 @@ export async function api<T>(method: string, path: string, body?: unknown): Prom
       body: body ? JSON.stringify(body) : undefined,
     });
   } catch {
-    throw new Error("Can't reach the server. Check that server.py is still running.");
+    throw new Error("Can't reach the server. Check your connection, or that server.py is still running.");
   }
   const data = await reply.json().catch(() => ({}));
   if (!reply.ok) throw new Error(data.error ?? "Something went wrong on the server.");
@@ -46,7 +54,7 @@ export async function api<T>(method: string, path: string, body?: unknown): Prom
 
 /** What every page needs: the category names, a refresh signal and a way to show a message. */
 export const AppContext = createContext<{
-  version: number;
+  version: number; demo: boolean;
   refresh: () => void;
   toast: (message: string, undo?: () => Promise<unknown>) => void;
   categories: Categories;

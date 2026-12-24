@@ -16,7 +16,16 @@ up in the other.
 - **Budgets:** an overall limit and one for each category, with suggestions from the last three months.
 - **Recurring payments:** rent, salary and subscriptions are recorded on their dates.
 - **Savings goals:** shows how much to save each month to reach a goal on time.
-- **CSV import and export:** bank statements are previewed first, and duplicates are skipped.
+- **Bank statement import:** upload an SBI statement PDF, including a password-protected one, or a CSV.
+  Every PDF row is checked against the bank's running balance, and entries already saved are skipped.
+- **Refunds and transfers:** refunds reduce spending, and moving your own money (such as investing it)
+  counts as neither income nor spending.
+- **Category rules:** choose a category for a name once and it applies to old and new entries.
+- **Bank balance:** follows every entry and warns when it is low or may run low before your next income.
+- **Big payments:** college fees or insurance are spread over the months before they are due.
+- **Friends:** split a bill, see who owes whom and record paybacks.
+- **Yearly reports:** calendar or financial year, by category and by payee.
+- **CSV export** of any search.
 - **Search and filters** across all months.
 - **Live updates:** open pages refresh when data changes, including changes from the console app.
 - **Light and dark themes**, on desktop and phone-sized screens.
@@ -29,6 +38,7 @@ up in the other.
 | Backend | Python, FastAPI, Server-Sent Events |
 | Database | SQLite |
 | Testing | unittest, GitHub Actions |
+| Hosting | Render |
 
 ## Getting started
 
@@ -56,9 +66,15 @@ python cli.py
 |---|---|
 | ![Budgets page](docs/screenshots/budgets.png) | ![Transactions page](docs/screenshots/transactions.png) |
 
-| Dark theme | Goals |
+| Big payments | Friends |
 |---|---|
-| ![Overview page in the dark theme](docs/screenshots/overview-dark.png) | ![Goals page](docs/screenshots/goals.png) |
+| ![Big payments page](docs/screenshots/plans.png) | ![Friends page](docs/screenshots/friends.png) |
+
+| Yearly report | Dark theme |
+|---|---|
+| ![Yearly report page](docs/screenshots/reports.png) | ![Overview page in the dark theme](docs/screenshots/overview-dark.png) |
+
+![Savings goals page](docs/screenshots/goals.png)
 
 <img src="docs/screenshots/phone.png" alt="Overview page on a phone-sized screen" width="260">
 
@@ -71,17 +87,20 @@ python cli.py
 | Forecast is above the overall budget (from day 7) | Warning with a safe daily amount |
 | Expenses are higher than income | Alert |
 | A category is more than 25% above last month | Note (two biggest) |
+| The bank balance is, or may soon be, below your chosen limit | Warning |
 | A payment is over 3 times the usual size for its category | Note (the biggest) |
 
 The forecast adds three things: what you have spent, your average daily spending for the days that
 remain, and recurring payments still to come. Rent, Bills and recurring payments are left out of the
-daily average because they are not everyday costs.
+daily average because they are not everyday costs. A planned big payment counts as a monthly share in
+budgets, while the income and expense totals always show what was actually paid.
 
 ## Project structure
 
 ```text
 ├── server.py              Starts the web app
 ├── cli.py                 Console app
+├── render.yaml            Hosting settings for the online demo
 ├── tracker/
 │   ├── api.py             REST API and live updates
 │   ├── store.py           Database, validation, search and budgets
@@ -89,9 +108,16 @@ daily average because they are not everyday costs.
 │   ├── quickadd.py        Reads entries such as "250 lunch yesterday"
 │   ├── recurring.py       Recurring payments
 │   ├── goals.py           Savings goals
-│   ├── importer.py        CSV import
+│   ├── plans.py           Big payments spread over months
+│   ├── friends.py         Shared costs and balances
+│   ├── account.py         Bank balance and low-balance warnings
+│   ├── rules.py           Category rules
+│   ├── reports.py         Yearly reports
+│   ├── statement.py       SBI statement PDF reader
+│   ├── importer.py        CSV reading and saving imported rows
 │   ├── export.py          CSV export
 │   ├── money.py           Amount parsing and formatting
+│   ├── public.py          Online demo with separate data for each visitor
 │   └── demo.py            Sample data
 ├── frontend/
 │   ├── src/               React source
@@ -113,7 +139,18 @@ daily average because they are not everyday costs.
 | GET, POST | `/api/goals` | List or add savings goals |
 | POST | `/api/goals/{id}/money` | Add or take out money |
 | DELETE | `/api/goals/{id}` | Delete a goal |
-| POST | `/api/import/preview`, `/api/import` | Check or import a CSV |
+| GET, POST | `/api/plans` | List or add big payments |
+| POST | `/api/plans/{id}/paid` | Mark one as paid |
+| DELETE | `/api/plans/{id}` | Delete one |
+| GET, POST | `/api/friends` | List balances or add a shared cost |
+| POST | `/api/transactions/{id}/split` | Split a saved expense with a friend |
+| POST | `/api/friends/settle`, `/track`, `/untrack` | Settle, start or stop tracking a friend |
+| GET, POST | `/api/rules` | List or add category rules |
+| DELETE | `/api/rules/{id}` | Delete a rule |
+| PUT | `/api/balance` | Set the bank balance and warning limit |
+| GET | `/api/reports` | Twelve months from a starting month |
+| POST | `/api/import/preview`, `/api/import/pdf` | Read a CSV or a statement PDF |
+| POST | `/api/import` | Save the checked rows |
 | GET | `/api/export` | Download a CSV |
 
 Interactive documentation is at http://localhost:8000/docs while the server is running.
@@ -136,10 +173,22 @@ npm run dev      # development server with live reload
 npm run build    # updates frontend/dist
 ```
 
+## Deployment
+
+`python server.py --public` runs the app as an online demo. It never opens your own data file. Each
+visitor gets a separate copy of the sample data, chosen by a random cookie and limited to 2 MB, and the
+least recently used copies are removed. PDF import is turned off so nobody uploads a real bank statement.
+
+[`render.yaml`](render.yaml) holds the settings for [Render](https://render.com)'s free plan. To host your
+own copy, fork this repository, then in Render choose **New > Blueprint** and select the fork. Later
+pushes to `main` are deployed automatically.
+
 ## Limitations
 
-The app is made for one person on their own computer. It has no login and only accepts local
-connections, so user accounts would be needed before hosting it online. Amounts are in Indian rupees.
+The app is made for one person on their own computer. It has no login and, outside demo mode, only
+accepts local connections, so user accounts would be needed before keeping real data online. Amounts are in Indian rupees.
+PDF import supports State Bank of India statements only; use CSV for other banks. PDF passwords are used
+once and never stored.
 
 ## Author
 

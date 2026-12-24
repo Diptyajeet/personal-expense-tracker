@@ -6,7 +6,8 @@ import re
 from collections import Counter
 from datetime import date, timedelta
 
-from .store import CATEGORIES
+from . import rules
+from .store import CATEGORIES, FRIENDS, flow_of
 
 MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"]
 DAYS = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]
@@ -106,8 +107,15 @@ def parse(store, text, today=None):
     note = " ".join(f"{before.rstrip('+-')} {after}".split())
     note = re.sub(r"^(?:for|on|at|in)\s+|\s+(?:for|on|at|in)$", "", note, flags=re.I)
     kind = "income" if plus or INCOME_WORDS & set(_words(note)) else "expense"
-    return {"type": kind, "amount": amount, "category": guess_category(store, kind, note),
-            "note": note[:1].upper() + note[1:], "date": day.isoformat()}
+    note = note[:1].upper() + note[1:]
+    entry = {"type": kind, "amount": amount, "category": None, "note": note, "person": "",
+             "date": day.isoformat()}
+    if rule := rules.match(store, flow_of(kind), note):
+        entry.update(type=rule["type"], category=rule["category"],
+                     person=note[:60] if rule["category"] == FRIENDS else "")
+    else:
+        entry["category"] = guess_category(store, kind, note)
+    return entry
 
 
 assert all(set(KEYWORDS[kind]) <= set(CATEGORIES[kind]) for kind in KEYWORDS)

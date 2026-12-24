@@ -1,0 +1,13 @@
+# Hosts the public demo on Render. It only ever uses sample data.
+services:
+  - type: web
+    name: personal-expense-tracker
+    runtime: python
+    plan: free
+    region: singapore
+    buildCommand: pip install -r requirements.txt
+    startCommand: python server.py --public
+    healthCheckPath: /
+    envVars:
+      - key: TZ
+        value: Asia/Kolkata

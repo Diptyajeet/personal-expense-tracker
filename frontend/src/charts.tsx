@@ -85,17 +85,18 @@ export function PaceChart({ month, daily, previous, budget }: {
   );
 }
 
-/** Income and expenses for the last six months. */
+/** Income and expenses for each month. */
 export function TrendChart({ trend }: { trend: Totals[] }) {
   const [ref, W] = useWidth();
   const [on, setOn] = useState<number | null>(null);
-  const H = 200, left = 44, top = 8, base = H - 26, bar = 18;
+  const H = 200, left = 44, top = 8, base = H - 26;
   const { max, steps } = scale(Math.max(...trend.flatMap((t) => [t.income, t.expense])));
   const y = (v: number) => base - (v / max) * (base - top);
   const band = (W - left) / trend.length;
+  const bar = Math.max(4, Math.min(18, band / 2 - 4));
   const mid = (i: number) => left + band * (i + 0.5);
   const column = (x: number, v: number, name: string) => {
-    const h = base - y(v), r = Math.min(4, h);
+    const h = base - y(v), r = Math.min(4, h, bar / 2);
     return v > 0 && <path className={name} d={`M${x} ${base}v${r - h}q0 ${-r} ${r} ${-r}h${bar - 2 * r}q${r} 0 ${r} ${r}v${h - r}z`} />;
   };
   return (
@@ -107,13 +108,13 @@ export function TrendChart({ trend }: { trend: Totals[] }) {
             <text x={left - 8} y={y(v) + 4} textAnchor="end">{compact(v)}</text></g>)}
           {trend.map((t, i) => <g key={t.month}>
             {column(mid(i) - bar - 1, t.income, "b1")}{column(mid(i) + 1, t.expense, "b2")}
-            <text x={mid(i)} y={H - 6} textAnchor="middle">{monthName(t.month, true)}</text>
+            <text x={mid(i)} y={H - 6} textAnchor="middle">{band < 36 ? monthName(t.month, true)[0] : monthName(t.month, true)}</text>
             <rect className="hit" x={left + band * i} y={top} width={band} height={base - top} tabIndex={0} role="img"
               aria-label={`${monthName(t.month)}: income ${money(t.income)}, expenses ${money(t.expense)}`}
               onPointerEnter={() => setOn(i)} onPointerLeave={() => setOn(null)} onFocus={() => setOn(i)} onBlur={() => setOn(null)} />
           </g>)}
         </svg>}
-        {on !== null && <div className="tip" style={{ left: Math.max(0, Math.min(W - 170, mid(on) + (on > 2 ? -200 : 30))) }}>
+        {on !== null && <div className="tip" style={{ left: Math.max(0, Math.min(W - 170, mid(on) + (on >= trend.length / 2 ? -200 : 30))) }}>
           <b>{monthName(trend[on].month)}</b>
           <span>Income <em>{money(trend[on].income)}</em></span>
           <span>Expenses <em>{money(trend[on].expense)}</em></span>

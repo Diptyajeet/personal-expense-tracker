@@ -3,13 +3,14 @@ import sys
 from datetime import date
 from pathlib import Path
 
+from tracker import account
 from tracker.advisor import advise
 from tracker.demo import demo_store
 from tracker.export import to_csv
 from tracker.money import fmt, to_paise
 from tracker.quickadd import parse
 from tracker.recurring import post_due
-from tracker.store import CATEGORIES, OVERALL, Store, check_date, check_month
+from tracker.store import CATEGORIES, FRIENDS, OVERALL, Store, flow_of, check_date, check_month
 
 MARKS = {"over": "[!!]", "warning": "[! ]", "info": "[i ]", "ok": "[ok]"}
 MENU = """
@@ -63,13 +64,16 @@ def check_id(answer):
 def ask_transaction(kind, old=None):
     old = old or {}
     amount = f"{old['amount_paise'] / 100:.2f}" if old else None
-    return {
+    entry = {
         "type": kind,
         "amount": ask("Amount", check_amount, amount),
         "category": ask_choice("Category", CATEGORIES[kind], old.get("category")),
         "date": ask("Date (YYYY-MM-DD)", check_date, old.get("date") or date.today().isoformat()),
         "note": ask("Note (optional)", default=old.get("note", "")),
     }
+    if entry["category"] == FRIENDS:
+        entry["person"] = ask("Friend", default=old.get("person", ""))
+    return entry
 
 
 def show_alerts(report, levels=("over", "warning", "info", "ok")):
@@ -84,7 +88,7 @@ def add(store, kind):
 
 def quick_add(store):
     entry = parse(store, input("What happened? (for example: 250 lunch yesterday): "))
-    print(f"  {entry['type'].title()} of {fmt(to_paise(entry['amount']))}, {entry['category']},"
+    print(f"  {entry['type'].replace('_', ' ').capitalize()} of {fmt(to_paise(entry['amount']))}, {entry['category']},"
           f" {entry['date']}, {entry['note'] or 'no note'}")
     if input("Save this? (y/n): ").strip().lower() == "y":
         save(store, entry)
@@ -94,7 +98,7 @@ def quick_add(store):
 
 def save(store, entry):
     row = store.add(entry)
-    print(f"\nSaved {row['type']} of {fmt(row['amount_paise'])} in {row['category']}.")
+    print(f"\nSaved {row['type'].replace('_', ' ')} of {fmt(row['amount_paise'])} in {row['category']}.")
     if row["type"] == "expense":
         show_alerts(advise(store, row["date"][:7]), ("over", "warning"))
 
@@ -108,13 +112,15 @@ def view(store):
     print(f"\n{'ID':>4}  {'Date':<10}  {'Category':<14}{'Amount':>15}  Note")
     print("-" * 70)
     for row in rows:
-        sign = "+" if row["type"] == "income" else "-"
+        sign = "+" if flow_of(row["type"]) == "in" else "-"
         print(f"{row['id']:>4}  {row['date']:<10}  {row['category']:<14}"
               f"{sign + fmt(row['amount_paise']):>15}  {row['note']}")
     totals = store.totals(month)
     print("-" * 70)
     print(f"Income {fmt(totals['income'])}   Expenses {fmt(totals['expense'])}"
           f"   Balance {fmt(totals['balance'])}")
+    if bank := account.status(store, month):
+        print(f"In the bank on {bank['date']}: {fmt(bank['balance'])}")
 
 
 def edit(store):

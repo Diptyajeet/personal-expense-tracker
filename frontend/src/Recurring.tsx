@@ -1,6 +1,6 @@
 import { Pause, Play, Plus, Trash2 } from "lucide-react";
 import { useState } from "react";
-import { api, dayName, isoDate, rupees, useApi, useApp, type Rule } from "./api";
+import { api, dayName, isoDate, rupees, useApi, useApp, type Recurring as Rule } from "./api";
 import { Amount, Dialog, Form, TransactionFields } from "./ui";
 
 export function Recurring() {
@@ -38,7 +38,7 @@ export function Recurring() {
           refresh();
           setAdding(false);
         }}>
-          <TransactionFields />
+          <TransactionFields simple />
           <label>Repeats<select name="frequency" defaultValue="monthly"><option value="weekly">Weekly</option><option value="monthly">Monthly</option><option value="yearly">Yearly</option></select></label>
           <p className="muted">The date is the first payment. Past dates are recorded straight away.</p>
         </Form></Dialog>}

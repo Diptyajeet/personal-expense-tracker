@@ -3,6 +3,7 @@ from calendar import monthrange
 from datetime import date
 from statistics import median
 
+from . import account
 from .money import fmt
 from .recurring import upcoming
 from .store import CATEGORIES, OVERALL, check_month, shift_month
@@ -28,7 +29,7 @@ def _line(name, spent, limit):
 
 def unusual(store, month):
     """Payments over three times the category's median in the six months before."""
-    history = {}
+    history, planned = {}, store.planned_ids()
     for i in range(1, 7):
         for t in store.list(shift_month(month, -i)):
             if t["type"] == "expense":
@@ -36,7 +37,7 @@ def unusual(store, month):
     found = []
     for t in store.list(month):
         past = history.get(t["category"], [])
-        if t["type"] == "expense" and len(past) >= 4:
+        if t["type"] == "expense" and t["id"] not in planned and len(past) >= 4:
             usual = int(median(past))
             if t["amount_paise"] > usual * 3 and t["amount_paise"] - usual > 50000:
                 found.append({**t, "usual": usual})
@@ -48,7 +49,9 @@ def advise(store, month, today=None):
     check_month(month)
     days = monthrange(*map(int, month.split("-")))[1]
     current = month == today.isoformat()[:7]
-    spent = store.spending(month)
+    spent = store.budget_spending(month)
+    set_aside = store.set_aside(month)
+    planned = store.planned_ids()
     limits = store.budgets(month)
 
     overall = _line(OVERALL, sum(spent.values()), limits.get(OVERALL, 0))
@@ -80,12 +83,13 @@ def advise(store, month, today=None):
         days_left = days - today.day + 1  # today still counts
         daily = max(overall["remaining"] - due, 0) // days_left
         if today.day >= MIN_DAYS_FOR_PACE:
-            so_far = [t for t in store.list(month)
-                      if t["type"] == "expense" and t["date"] <= today.isoformat()]
-            everyday = sum(t["amount_paise"] for t in so_far
-                           if t["category"] not in FIXED and not t["recurring_id"])
-            expected = sum(t["amount_paise"] for t in so_far) \
-                + everyday * (days - today.day) // today.day + due
+            so_far = [(t, t["amount_paise"] * (1 if t["type"] == "expense" else -1))
+                      for t in store.list(month) if t["type"] in ("expense", "refund")
+                      and t["date"] <= today.isoformat() and t["id"] not in planned]
+            everyday = max(0, sum(paise for t, paise in so_far
+                                  if t["category"] not in FIXED and not t["recurring_id"]))
+            expected = sum(paise for _, paise in so_far) \
+                + sum(share["amount_paise"] for share in set_aside) + everyday * (days - today.day) // today.day + due
             projected = max(expected, overall["spent"])
             if projected > overall["limit"] and overall["status"] != "over":
                 alert("warning", f"On pace to finish {fmt((projected - overall['limit']) // 100 * 100)} over budget",
@@ -99,9 +103,9 @@ def advise(store, month, today=None):
               f"Income was {fmt(totals['income'])} and expenses were {fmt(totals['expense'])}.")
 
     # 4. The two biggest jumps on last month
-    previous = store.spending(shift_month(month, -1))
+    previous = store.budget_spending(shift_month(month, -1))
     jumps = [(l["spent"] - previous[l["category"]], l) for l in lines
-             if l["category"] in previous and l["spent"] > previous[l["category"]] * JUMP]
+             if previous.get(l["category"], 0) > 0 and l["spent"] > previous[l["category"]] * JUMP]
     for rise, line in sorted(jumps, key=lambda j: -j[0])[:2]:
         alert("info", f"{line['category']} is up {fmt(rise)} on last month",
               f"{fmt(line['spent'])} this month, {fmt(line['spent'] - rise)} last month.")
@@ -112,6 +116,10 @@ def advise(store, month, today=None):
         alert("info", f"Unusually large: {name}, {fmt(payment['amount_paise'])}",
               f"A typical {payment['category']} payment is {fmt(payment['usual'] // 100 * 100)}.")
 
+    # 6. Bank balance
+    for level, title, detail in account.warnings(store, month, today):
+        alert(level, title, detail)
+
     if not limits:
         alert("info", "No budget set for this month",
               "Set an overall or category budget to get spending alerts.")
@@ -121,5 +129,5 @@ def advise(store, month, today=None):
     order = {"over": 0, "warning": 1, "info": 2, "ok": 3}
     alerts.sort(key=lambda a: order[a["level"]])
     return {"month": month, "overall": overall, "categories": lines, "alerts": alerts,
-            "projected": projected, "safe_daily": daily, "due": due,
+            "projected": projected, "safe_daily": daily, "due": due, "set_aside": set_aside,
             "month_progress": round(today.day * 100 / days) if current else None}

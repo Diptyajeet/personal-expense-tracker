@@ -2,7 +2,7 @@
 from datetime import date, timedelta
 from pathlib import Path
 
-from . import goals, recurring
+from . import account, friends, goals, plans, recurring, rules
 from .store import DATA_DIR, Store, shift_month
 
 # (day, category, rupees, note)
@@ -49,4 +49,36 @@ def demo_store(path=None, today=None):
         goal = goals.add_goal(store, {"name": name, "target": target, "target_date":
                               (date.today() + timedelta(days=days)).isoformat() if days else None})
         goals.move_money(store, goal["id"], saved)
+    _shared_and_planned(store, today, this_month)
     return store
+
+
+def _shared_and_planned(store, today, this_month):
+    """Transfers, a refund, friends, a planned payment and a bank balance."""
+    def ago(days):
+        return (today - timedelta(days=days)).isoformat()
+
+    for i in range(1, 6):
+        store.add({"type": "transfer_out", "category": "Investment", "amount": 3000,
+                   "note": "Index fund", "date": f"{shift_month(this_month, -i)}-06"})
+    store.add({"type": "expense", "category": "Shopping", "amount": 899, "note": "Backpack",
+               "date": ago(12)})
+    store.add({"type": "refund", "category": "Shopping", "amount": 899, "note": "Backpack",
+               "date": ago(8)})
+    for shared in (
+        {"action": "split", "person": "Asha", "amount": 1200, "share": 600, "category": "Food",
+         "note": "Dinner", "date": ago(9)},
+        {"action": "split", "person": "Rahul", "amount": 840, "share": 420,
+         "category": "Entertainment", "note": "Movie tickets", "date": ago(20)},
+        {"action": "received", "person": "Rahul", "amount": 420, "date": ago(15)},
+        {"action": "owed", "person": "Meera", "amount": 350, "category": "Transport",
+         "note": "Cab share", "date": ago(5)}):
+        friends.record(store, shared)
+    for i in (12, 6):
+        store.add({"type": "expense", "category": "Education", "amount": 18000,
+                   "note": "Semester fee", "date": f"{shift_month(this_month, 2 - i)}-10"})
+    plans.add_plan(store, {"name": "Semester fee", "category": "Education", "amount": 18000,
+                           "due_date": f"{shift_month(this_month, 2)}-10", "every_months": 6,
+                           "start_month": shift_month(this_month, -3)}, today)
+    rules.add_rule(store, {"text": "Index fund", "type": "transfer_out", "category": "Investment"})
+    account.set_balance(store, 42350, today=today)

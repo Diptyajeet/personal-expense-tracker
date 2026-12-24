@@ -1,4 +1,6 @@
 """Run from the project folder:  python -m unittest discover tests"""
+import base64
+import io
 import sqlite3
 import sys
 import tempfile
@@ -7,15 +9,18 @@ from datetime import date
 from pathlib import Path
 
 from fastapi.testclient import TestClient
+from pypdf import PdfReader, PdfWriter
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from tracker import goals, recurring
+from tracker import account, friends, goals, plans, recurring, reports, rules
 from tracker.advisor import advise
 from tracker.api import create_app
 from tracker.export import to_csv
-from tracker.importer import import_csv, read_csv
+from tracker.importer import read_csv, save_rows
+from tracker.public import VisitorStores
 from tracker.money import fmt, to_paise
 from tracker.quickadd import parse
+from tracker.statement import read_statement
 from tracker.store import Store, shift_month
 
 
@@ -60,7 +65,7 @@ class StoreTests(Base):
 
     def test_rejects_bad_input(self):
         for bad in ({"day": "2026-02-30"}, {"day": "20260110"}, {"category": "Salary"},
-                    {"kind": "gift"}, {"note": "x" * 201}):
+                    {"kind": "gift"}, {"kind": "transfer_out", "category": "Friends"}, {"note": "x" * 201}):
             with self.assertRaises(ValueError, msg=bad):
                 self.spend(10, **bad)
 
@@ -215,7 +220,7 @@ class ImportTests(Base):
         self.assertEqual({r["status"] for r in read_csv(self.store, text)}, {"duplicate"})
         for row in self.store.list("2026-01"):
             self.store.delete(row["id"])
-        self.assertEqual(import_csv(self.store, text), {"added": 2, "skipped": 0})
+        self.assertEqual(save_rows(self.store, read_csv(self.store, text)), {"added": 2, "skipped": 0})
         self.assertEqual({r["note"] for r in self.store.list("2026-01")}, {"=1+1", ""})
 
     def test_bank_statement(self):
@@ -257,7 +262,13 @@ class UpgradeTests(unittest.TestCase):
                              " INTEGER, category TEXT, note TEXT, date TEXT);"
                              "INSERT INTO transactions VALUES (1,'expense',500,'Food','','2026-01-01');")
             db.close()
-            self.assertIsNone(Store(path).get(1)["recurring_id"])
+            store = Store(path)
+            self.assertIsNone(store.get(1)["recurring_id"])
+            store.add({"type": "refund", "amount": 2, "category": "Food", "date": "2026-01-02"})
+            self.assertEqual(store.totals("2026-01")["expense"], 300)
+            Store(path)  # opening it again changes nothing
+            self.assertEqual(store.search()["count"], 2)
+            self.assertTrue((Path(folder) / "old-before-upgrade.db").exists())
 
 
 class ApiTests(Base):
@@ -290,6 +301,296 @@ class ApiTests(Base):
         self.assertEqual(self.client.get("/api/categories", headers={"Host": "evil.com"}).status_code, 400)
         self.assertEqual(self.call("GET", "/api/categories", headers={"Origin": "http://evil.com"})[0], 403)
         self.assertEqual(self.call("DELETE", "/api/goals/9")[0], 404)
+
+
+    def test_new_endpoints(self):
+        self.call("PUT", "/api/balance", {"amount": "5000", "low": "2000"})
+        month = date.today().isoformat()[:7]
+        self.assertEqual(self.call("GET", f"/api/overview?month={month}")[1]["account"]["balance"], 500000)
+        row = self.spend(600, day=date.today().isoformat(), note="Dinner")
+        self.assertEqual(self.call("POST", f"/api/transactions/{row['id']}/split",
+                                   {"person": "Asha", "share": "200"})[0], 200)
+        self.assertEqual(self.call("GET", "/api/friends")[1]["friends"][0]["balance"], 20000)
+        self.assertEqual(self.call("POST", "/api/friends/settle", {"name": "Asha"})[0], 200)
+        self.assertEqual(self.call("POST", "/api/friends/delete", {"name": "Asha"})[0], 400)
+        plan = {"name": "Fee", "category": "Education", "amount": 100, "due_date": "2999-01-01",
+                "start_month": "2998-10"}
+        status, plan = self.call("POST", "/api/plans", plan)
+        self.assertEqual((status, plan["monthly"]), (201, 2500))
+        self.assertEqual(self.call("DELETE", f"/api/plans/{plan['id']}")[0], 200)
+        self.assertEqual(self.call("GET", "/api/reports?start=2026-04")[0], 200)
+        rule = self.call("POST", "/api/rules", {"text": "dinner", "type": "expense", "category": "Food"})[1]
+        self.assertEqual(self.call("DELETE", f"/api/rules/{rule['id']}")[0], 200)
+
+    def test_pdf_upload(self):
+        body = {"file": base64.b64encode(statement_pdf("secret")).decode()}
+        self.assertIn("locked", self.call("POST", "/api/import/pdf", body)[1]["error"])
+        status, found = self.call("POST", "/api/import/pdf", {**body, "password": "secret"})
+        self.assertEqual((status, len(found["rows"])), (200, 8))
+        self.assertEqual(self.call("POST", "/api/import", found)[1], {"added": 8, "skipped": 0})
+        self.assertEqual(self.call("POST", "/api/import", found)[1], {"added": 0, "skipped": 8})
+        self.assertEqual(self.call("POST", "/api/import/pdf", {"file": "aGVsbG8="})[0], 400)
+
+
+class PublicTests(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.folder = Path(folder.name)
+        self.stores = VisitorStores(self.folder, limit=2)
+        self.app = create_app(self.stores, ["demo.example"])
+
+    def visitor(self, token):
+        return TestClient(self.app, base_url="https://demo.example", cookies={"visitor": token * 32})
+
+    def count(self, client):
+        return client.get("/api/transactions").json()["count"]
+
+    def test_visitors_are_separate(self):
+        one, two = self.visitor("a"), self.visitor("b")
+        before = self.count(one)
+        self.assertGreater(before, 50)
+        body = {"type": "expense", "amount": 90, "category": "Food", "date": "2026-01-05"}
+        self.assertEqual(one.post("/api/transactions", json=body).status_code, 201)
+        self.assertEqual((self.count(one), self.count(two)), (before + 1, before))
+        self.count(self.visitor("c"))  # over the limit, so the visitor idle the longest is dropped
+        self.assertFalse((self.folder / f"{'a' * 32}.db").exists())
+
+    def test_cookies_hosts_and_limits(self):
+        client = TestClient(self.app, base_url="https://demo.example")
+        self.assertEqual(client.get("/api/categories").status_code, 400)
+        self.assertTrue(client.get("/api/info").json()["public"])
+        cookie = client.get("/").headers["set-cookie"].lower()
+        for part in ("visitor=", "httponly", "secure", "samesite=lax"):
+            self.assertIn(part, cookie)
+        self.assertEqual(client.get("/api/categories").status_code, 200)
+        client = self.visitor("d")
+        self.assertEqual(client.get("/api/categories", headers={"Host": "evil.com"}).status_code, 400)
+        self.assertEqual(client.get("/api/categories", headers={"Origin": "https://evil.com"}).status_code, 403)
+        self.assertEqual(client.get("/api/categories", headers={"Origin": "https://demo.example"}).status_code, 200)
+        self.assertEqual(client.get("/api/categories", headers={"Cookie": "visitor=../../data/expenses"}).status_code, 400)
+        self.assertEqual(client.post("/api/import/pdf", json={"file": ""}).status_code, 400)
+        self.assertEqual(client.post("/api/parse", json={"text": "x" * 1100000}).status_code, 413)
+
+    def test_database_size_limit(self):
+        client = self.visitor("e")
+        row = {"status": "new", "type": "expense", "amount": "5", "category": "Food", "date": "2026-01-05", "person": ""}
+        codes = [client.post("/api/import", json={"rows": [{**row, "row": i, "note": f"{batch}-{i} " + "n" * 180} for i in range(2500)]}).status_code
+                 for batch in range(6)]
+        self.assertEqual((codes[0], codes[-1]), (200, 507))
+
+
+class TransferTests(Base):
+    def test_refunds_reduce_spending_and_transfers_do_not_count(self):
+        self.spend(1000)
+        self.spend(300, kind="refund")
+        self.spend(5000, "Investment", kind="transfer_out")
+        self.assertEqual(self.store.totals("2026-01"),
+                         {"month": "2026-01", "income": 0, "expense": 70000, "balance": -70000})
+        self.assertEqual(self.store.spending("2026-01"), {"Food": 70000})
+        self.assertEqual(self.store.daily("2026-01")[-1], 70000)
+        self.assertEqual(self.store.search(kind="transfer")["count"], 1)
+
+    def test_balance_and_warnings(self):
+        self.assertIsNone(account.status(self.store, "2026-01", date(2026, 1, 20)))
+        self.spend(200, day="2026-01-05")
+        account.set_balance(self.store, 1500, low=1000, today=date(2026, 1, 20))
+        self.spend(700, day="2026-01-21")
+        self.spend(5000, "Salary", day="2026-01-25", kind="income")
+        found = account.status(self.store, "2026-01", date(2026, 2, 3))
+        self.assertEqual((found["balance"], found["lowest"], found["lowest_date"]),
+                         (580000, 80000, "2026-01-21"))
+        self.assertIn("Your balance fell to ₹800 on 21 January", self.titles(today=date(2026, 2, 3)))
+        self.assertIn("Your bank balance is low: ₹800", self.titles(today=date(2026, 1, 22)))
+
+    def test_upcoming_payment_that_empties_the_account(self):
+        today = date(2026, 1, 10)
+        account.set_balance(self.store, 5000, today=today)
+        plans.add_plan(self.store, {"name": "Fee", "category": "Education", "amount": 4500,
+                                    "due_date": "2026-01-30"}, today)
+        self.assertIn("Your balance could drop to ₹500 by 30 January", self.titles(today=today))
+
+
+class RuleTests(Base):
+    def test_updates_old_entries_and_files_new_ones(self):
+        old = self.spend(20, "Other", note="Maa Anon")
+        refund = self.spend(20, "Other", kind="refund", note="Maa Anon")
+        rule = rules.add_rule(self.store, {"text": "maa anon", "type": "expense", "category": "Food"})
+        self.assertEqual(rule["changed"], 1)
+        self.assertEqual(self.store.get(old["id"])["category"], "Food")
+        self.assertEqual(self.store.get(refund["id"])["category"], "Other")
+        self.assertEqual(parse(self.store, "30 maa anon")["category"], "Food")
+        rules.add_rule(self.store, {"text": "Maa Anon", "type": "expense", "category": "Groceries"})
+        self.assertEqual([r["category"] for r in rules.list_rules(self.store)], ["Groceries"])
+
+    def test_longest_match_wins(self):
+        for text, category in (("amazon", "Shopping"), ("amazon fresh", "Groceries")):
+            rules.add_rule(self.store, {"text": text, "type": "expense", "category": category})
+        self.assertEqual(rules.match(self.store, "out", "AMAZON FRESH IN")["category"], "Groceries")
+        self.assertIsNone(rules.match(self.store, "in", "Amazon"))
+
+
+class PlanTests(Base):
+    PLAN = {"name": "College fee", "category": "Education", "amount": 1000,
+            "due_date": "2026-03-15", "every_months": 6}
+
+    def test_budget_sees_monthly_shares_instead_of_the_payment(self):
+        plan = plans.add_plan(self.store, self.PLAN, date(2026, 1, 5))
+        months = ["2025-12", "2026-01", "2026-02", "2026-03", "2026-04"]
+        shares = [self.store.budget_spending(m).get("Education", 0) for m in months]
+        self.assertEqual(shares, [0, 33333, 33333, 33334, 0])
+        self.spend(1000, "Education", "2026-03-14")
+        match = plans.get_plan(self.store, plan["id"], date(2026, 3, 14))["matches"][0]
+        after = plans.mark_paid(self.store, plan["id"], match["id"], today=date(2026, 3, 14))
+        self.assertEqual([self.store.budget_spending(m).get("Education", 0) for m in months[:4]], shares[:4])
+        self.assertEqual(self.store.totals("2026-03")["expense"], 100000)
+        self.assertEqual((after["start_month"], after["due_date"], after["paid"]),
+                         ("2026-04", "2026-09-15", False))
+
+    def test_paying_early_with_a_different_amount(self):
+        plan = plans.add_plan(self.store, {**self.PLAN, "every_months": 0}, date(2026, 1, 5))
+        done = plans.mark_paid(self.store, plan["id"], amount=900, day="2026-02-10", today=date(2026, 2, 10))
+        self.assertTrue(done["paid"])
+        self.assertEqual([self.store.budget_spending(m).get("Education", 0)
+                          for m in ("2026-01", "2026-02", "2026-03")], [45000, 45000, 0])
+        plans.delete_plan(self.store, plan["id"])
+        self.assertEqual(self.store.budget_spending("2026-02"), {"Education": 90000})
+
+    def test_suggests_a_repeating_fee(self):
+        for day, amount in (("2025-06-25", 75000), ("2025-12-29", 73000), ("2026-07-03", 73500),
+                            ("2025-11-21", 1200)):
+            self.spend(amount, "Education", day, note="College")
+        found = plans.suggest(self.store, date(2026, 12, 23))
+        self.assertEqual([(s["every_months"], s["due_date"], s["count"]) for s in found],
+                         [(6, "2027-01-03", 3)])
+
+
+class FriendTests(Base):
+    def record(self, action, amount, **more):
+        return friends.record(self.store, {"action": action, "person": "Asha", "amount": amount,
+                                           "category": "Food", "date": "2026-01-10", **more})
+
+    def balance(self):
+        return friends.list_friends(self.store)[0]["balance"]
+
+    def test_only_my_share_is_spending(self):
+        self.record("split", 600, share=250, note="Dinner")
+        self.assertEqual((self.balance(), self.store.totals("2026-01")["expense"]), (25000, 35000))
+        self.record("owed", 100, person="asha")
+        self.assertEqual((self.balance(), self.store.totals("2026-01")["expense"]), (15000, 45000))
+        account.set_balance(self.store, 1000, today=date(2026, 1, 9))
+        self.assertEqual(account.status(self.store, "2026-01", date(2026, 1, 31))["balance"], 40000)
+        self.record("received", 150)
+        self.assertEqual((self.balance(), self.store.totals("2026-01")["income"]), (0, 0))
+
+    def test_split_parts_stay_together(self):
+        self.record("split", 600, share=600)
+        self.assertEqual(self.store.totals("2026-01")["expense"], 0)
+        with self.assertRaises(ValueError):
+            self.record("split", 600, share=601)
+        self.assertEqual(self.store.search()["count"], 1)
+        row = self.spend(900)
+        friends.split(self.store, row["id"], "Asha", 300)
+        friends.split(self.store, row["id"], "Ravi", 300)
+        with self.assertRaises(ValueError):
+            self.store.update(row["id"], {**self.store.get(row["id"]), "amount": 5})
+        self.store.delete(row["id"])
+        self.assertEqual(self.store.search()["count"], 1)
+
+    def test_track_settle_and_untrack(self):
+        self.spend(500, "Other", note="Ravi")
+        self.spend(200, "Other", kind="income", note="Ravi")
+        self.assertEqual(friends.suggest(self.store)[0]["name"], "Ravi")
+        self.assertEqual(friends.track(self.store, "Ravi")["changed"], 2)
+        self.assertEqual(self.balance(), 30000)
+        friends.settle(self.store, "Ravi")
+        self.assertEqual(self.balance(), 0)
+        friends.untrack(self.store, "Ravi")
+        self.assertEqual(self.store.totals("2026-01")["expense"], 50000)
+        self.assertEqual((friends.list_friends(self.store), rules.list_rules(self.store)), ([], []))
+
+
+class ReportTests(Base):
+    def test_twelve_months(self):
+        self.spend(100, day="2026-04-01", note="Tea stall")
+        self.spend(50, day="2027-03-31", note="tea stall")
+        self.spend(30, day="2027-03-31", kind="refund", note="Tea stall")
+        self.spend(70, day="2026-03-31")
+        report = reports.yearly(self.store, "2026-04")
+        self.assertEqual((report["expense"], report["previous_expense"]), (12000, 7000))
+        self.assertEqual([(p["total"], p["count"]) for p in report["payees"]], [(12000, 2)])
+        self.assertEqual(report["oldest"], "2026-03")
+
+
+ROWS = """02/04/2026 02/04/2026 DEP TFR UPI/CR/1001/ASHA /ICIC/9000000000/hi 0097 AT 1 TOWN - - 500.00 1,500.00
+03/04/2026 03/04/2026 WDL TFR UPI/DR/1002/Flipkart/YE SB/flipkart.h/UPI 0097 AT 1 TOWN - 200.00 - 1,300.00
+04/04/2026 04/04/2026 CEMTEX DEP UPI/REVERSAL/1002/04 042026/1 - - 200.00 1,500.00
+05/04/2026 05/04/2026 WDL TFR UPI/DR/1003/GROWW IN/HDFC/growwnbt.e/Paid 0097 AT 1 TOWN - 100.00 - 1,400.00
+06/04/2026 06/04/2026 CAS PRES CHQ Chq No. 293392 ICI SOME PERSON 293392 50.00 - 1,350.00 1Page no. Balance
+07/04/2026 07/04/2026 WDL TFR UPI/DR/1004/Maa Anon/YESB/q1/UPI 0097 AT 1 TOWN - 20.00- 1,330.00
+08/04/2026 08/04/2026 DEP TFR TRANSFER FROM 0042 OF Mr. TEST USER AT 1 TOWN - - 70.00 1,400.00
+25/06/2026 25/06/2026 INTEREST CREDIT - - 3.00 1,403.00"""
+TEXT = f"""Account Summary Welcome: Mr. TEST USER Mr. TEST USER test@example.com
+Statement From : 01-04-2026 to 30-06-2026 State Bank of India Balance
+{ROWS}
+Statement Summary : 01-04-2026 To 30-06-2026 1,000.00CR 370.00 773.00 1,403.00CR4 4"""
+
+
+def statement_pdf(password="", text=TEXT):
+    """A small real PDF with the given text, optionally locked."""
+    lines = "".join(f"({line.replace('(', '').replace(')', '')}) Tj T*\n" for line in text.splitlines())
+    stream = f"BT /F1 8 Tf 12 TL 20 700 Td\n{lines}ET".encode()
+    objects = [b"<</Type/Catalog/Pages 2 0 R>>", b"<</Type/Pages/Kids[3 0 R]/Count 1>>",
+               b"<</Type/Page/Parent 2 0 R/MediaBox[0 0 900 800]/Contents 4 0 R"
+               b"/Resources<</Font<</F1 5 0 R>>>>>>",
+               b"<</Length %d>>stream\n%s\nendstream" % (len(stream), stream),
+               b"<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>"]
+    out, places = b"%PDF-1.4\n", []
+    for number, body in enumerate(objects, 1):
+        places.append(len(out))
+        out += b"%d 0 obj%s endobj\n" % (number, body)
+    table = b"".join(b"%010d 00000 n \n" % place for place in places)
+    out += b"xref\n0 6\n0000000000 65535 f \n%strailer<</Size 6/Root 1 0 R>>\nstartxref\n%d\n%%%%EOF" \
+        % (table, len(out))
+    writer = PdfWriter(clone_from=PdfReader(io.BytesIO(out)))
+    if password:
+        writer.encrypt(password, algorithm="RC4-128")
+    result = io.BytesIO()
+    writer.write(result)
+    return result.getvalue()
+
+
+class StatementTests(Base):
+    def test_reads_and_classifies(self):
+        rules.add_rule(self.store, {"text": "Maa Anon", "type": "expense", "category": "Food"})
+        found = read_statement(self.store, statement_pdf())
+        self.assertEqual([(r["type"], r["category"], r["note"]) for r in found["rows"]], [
+            ("income", "Other", "Asha"), ("expense", "Shopping", "Flipkart"),
+            ("refund", "Shopping", "Flipkart"), ("transfer_out", "Investment", "Groww"),
+            ("expense", "Other", "Ici Some Person"), ("expense", "Food", "Maa Anon"),
+            ("transfer_in", "Own account", "Own account"), ("income", "Interest", "Bank interest")])
+
+    def test_skips_saved_rows_even_when_renamed_or_split(self):
+        self.spend(20, day="2026-04-07", note="Sweets")
+        friends.record(self.store, {"action": "split", "person": "Asha", "amount": 200, "share": 80,
+                                    "category": "Shopping", "date": "2026-04-03"})
+        found = read_statement(self.store, statement_pdf())
+        self.assertEqual([r["row"] for r in found["rows"] if r["status"] == "duplicate"], [2, 6])
+        self.assertEqual(save_rows(self.store, **found), {"added": 6, "skipped": 2})
+        self.assertEqual(account.status(self.store, "2026-06", date(2026, 7, 1))["balance"], 140300)
+
+    def test_older_statement_keeps_the_newer_balance(self):
+        account.set_balance(self.store, 9000, today=date(2026, 9, 1))
+        save_rows(self.store, **read_statement(self.store, statement_pdf()))
+        self.assertEqual(account.status(self.store, "2026-09", date(2026, 9, 1))["balance"], 900000)
+
+    def test_refuses_anything_that_does_not_add_up(self):
+        for text in (TEXT.replace("20.00-", "21.00-"), TEXT.replace(ROWS.splitlines()[-1], ""),
+                     TEXT.replace("State Bank of India", "Other Bank")):
+            with self.assertRaises(ValueError):
+                read_statement(self.store, statement_pdf(text=text))
+        with self.assertRaises(ValueError):
+            read_statement(self.store, statement_pdf("right"), "wrong")
 
 
 if __name__ == "__main__":

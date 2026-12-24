@@ -1,6 +1,6 @@
 import { CornerDownLeft } from "lucide-react";
 import { useEffect, useState, type FormEvent } from "react";
-import { api, dayName, money, useApp, type Draft } from "./api";
+import { api, dayName, isIn, money, useApp, type Draft } from "./api";
 
 /** Type "250 lunch yesterday": the server reads it, you confirm or adjust, Enter saves. */
 export function QuickAdd({ onManual }: { onManual: () => void }) {
@@ -29,6 +29,7 @@ export function QuickAdd({ onManual }: { onManual: () => void }) {
       // Parse again so a fast typist never saves an outdated preview.
       const latest = await api<Draft>("POST", "/parse", { text });
       if (categories[latest.type].includes(category)) latest.category = category;
+      if (latest.category === "Friends") latest.person ||= latest.note;
       await api("POST", "/transactions", latest);
       toast(`Added ${money(Math.round(Number(latest.amount) * 100))} to ${latest.category}.`);
       setText("");
@@ -47,7 +48,7 @@ export function QuickAdd({ onManual }: { onManual: () => void }) {
       <div className="quick-info" aria-live="polite">
         {error ? <span className="error">{error}</span>
           : draft ? <>
-            <b>{draft.type === "income" ? "Income" : "Expense"} {money(Math.round(Number(draft.amount) * 100))}</b>
+            <b>{draft.type.startsWith("transfer") ? isIn(draft.type) ? "Money in" : "Money out" : draft.type === "income" ? "Income" : "Expense"} {money(Math.round(Number(draft.amount) * 100))}</b>
             <select aria-label="Category" value={chosen} onChange={(e) => setCategory(e.target.value)}>
               {categories[draft.type].map((c) => <option key={c}>{c}</option>)}
             </select>
